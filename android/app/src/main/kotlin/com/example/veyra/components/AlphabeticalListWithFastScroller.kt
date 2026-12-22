@@ -53,7 +53,8 @@ fun <T> AlphabeticalListWithFastScroller(
     sections: List<Section<T>>,
     itemContent: @Composable (T) -> Unit,
     headerContent: @Composable (String) -> Unit,
-    listState: LazyListState
+    listState: LazyListState,
+    showAllLetters: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -79,8 +80,42 @@ fun <T> AlphabeticalListWithFastScroller(
     var previewCenterY by remember { mutableFloatStateOf(0f) }
 
     // 4) Affichage compressé des labels
-    val (displayLabels, displayToRealIndex) = remember(allLabels, scrollerHeightPx) {
-        calculateDisplayLabelsAndMapping(allLabels, scrollerHeightPx, density)
+    val (displayLabels, displayToRealIndex) = remember(
+        allLabels,
+        scrollerHeightPx,
+        density,
+        showAllLetters
+    ) {
+        if (showAllLetters) {
+            allLabels to allLabels.indices.toList()
+        } else {
+            calculateDisplayLabelsAndMapping(
+                allLabels,
+                scrollerHeightPx,
+                density
+            )
+        }
+    }
+
+    val defaultLabelStyle = MaterialTheme.typography.labelSmall
+
+    val letterFontSize = if (
+        showAllLetters &&
+        scrollerHeightPx > 0 &&
+        displayLabels.isNotEmpty()
+    ) {
+        val slotHeightPx =
+            scrollerHeightPx.toFloat() / displayLabels.size
+
+        val slotHeightSp = with(density) {
+            slotHeightPx.toSp()
+        }
+
+        (slotHeightSp.value * 0.82f)
+            .coerceIn(1f, 11f)
+            .sp
+    } else {
+        defaultLabelStyle.fontSize
     }
 
     // 5) Throttle: ne scroller que si la cible change
@@ -197,9 +232,16 @@ fun <T> AlphabeticalListWithFastScroller(
                         ) {
                             Text(
                                 text = lbl,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = defaultLabelStyle,
+                                fontSize = letterFontSize,
+                                lineHeight = if (showAllLetters) {
+                                    letterFontSize
+                                } else {
+                                    defaultLabelStyle.lineHeight
+                                },
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
