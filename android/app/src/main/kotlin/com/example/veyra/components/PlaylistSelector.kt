@@ -1,26 +1,22 @@
 package com.example.veyra.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.rotate
+import com.example.veyra.components.form.rememberSelectorMenuState
 
 @Composable
 fun PlaylistSelector(
@@ -30,67 +26,213 @@ fun PlaylistSelector(
     modifier: Modifier = Modifier,
     onSelectionChange: (List<String>) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val density = LocalDensity.current
 
-    Box(modifier = modifier) {
-        OutlinedButton(
-            onClick = { expanded = !expanded },
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                if (playlists.isEmpty()) {
-                    "Aucune playlist existante"
-                } else if (selectedPlaylists.isEmpty()) {
-                    "Ajouter à une ou plusieurs playlists"
-                } else {
-                    "Playlists : ${selectedPlaylists.joinToString(", ")}"
-                }
-            )
-        }
+    var searchText by remember {
+        mutableStateOf("")
+    }
 
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 250.dp)
-                .background(Color(0xFF2C2C2C))
-        ) {
-            playlists.forEach { name ->
-                val isChecked = selectedPlaylists.contains(name)
+    var fieldWidth by remember {
+        mutableIntStateOf(0)
+    }
 
-                DropdownMenuItem(
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(name)
-                            Checkbox(
-                                checked = isChecked,
-                                onCheckedChange = { checked ->
-                                    val newSelection = if (checked) {
-                                        (selectedPlaylists + name).distinct()
-                                    } else {
-                                        selectedPlaylists - name
-                                    }
-                                    onSelectionChange(newSelection)
-                                }
-                            )
-                        }
-                    },
-                    onClick = {
-                        val newSelection = if (isChecked) {
-                            selectedPlaylists - name
-                        } else {
-                            (selectedPlaylists + name).distinct()
-                        }
-                        onSelectionChange(newSelection)
-                    }
+    val fieldEnabled = enabled && playlists.isNotEmpty()
+
+    val menu = rememberSelectorMenuState(
+        value = searchText,
+        enabled = fieldEnabled,
+        minCharacters = 1,
+        debounceMillis = 250L
+    )
+
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (menu.expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "dropdownArrowRotation"
+    )
+
+    val query = menu.appliedQuery
+
+    val filteredPlaylists = remember(
+        query,
+        playlists
+    ) {
+        when {
+            query == null -> emptyList()
+
+            query.isBlank() -> playlists
+
+            else -> playlists.filter {
+                it.contains(
+                    query,
+                    ignoreCase = true
                 )
             }
+        }
+    }
+
+    LaunchedEffect(fieldEnabled) {
+        if (!fieldEnabled) {
+            searchText = ""
+            menu.close()
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = searchText,
+                onValueChange = { newValue ->
+
+                    menu.onUserInput(
+                        value = newValue,
+                        minCharacters = 1
+                    )
+
+                    searchText = newValue
+                },
+                enabled = fieldEnabled,
+                singleLine = true,
+                label = {
+                    Text(
+                        if (selectedPlaylists.isEmpty()) {
+                            "Playlists"
+                        } else {
+                            "Playlists (${selectedPlaylists.size})"
+                        }
+                    )
+                },
+                placeholder = {
+                    Text(
+                        if (playlists.isEmpty()) {
+                            "Aucune playlist existante"
+                        } else {
+                            "Rechercher ou sélectionner"
+                        }
+                    )
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged {
+                        fieldWidth = it.width
+                    },
+                trailingIcon = {
+                    IconButton(
+                        enabled = fieldEnabled,
+                        onClick = {
+                            if (menu.expanded) {
+                                menu.close()
+                            } else {
+                                menu.open(searchText)
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = if (menu.expanded) {
+                                "Fermer les playlists"
+                            } else {
+                                "Afficher les playlists"
+                            },
+                            modifier = Modifier.rotate(arrowRotation)
+                        )
+                    }
+                }
+            )
+
+            DropdownMenu(
+                expanded = menu.expanded && fieldEnabled,
+                onDismissRequest = {
+                    menu.close()
+                    searchText = ""
+                },
+                properties = PopupProperties(
+                    focusable = false,
+                    dismissOnClickOutside = false
+                ),
+                modifier = Modifier
+                    .then(
+                        if (fieldWidth > 0) {
+                            Modifier.width(
+                                with(density) {
+                                    fieldWidth.toDp()
+                                }
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .heightIn(max = 280.dp)
+            ) {
+                if (filteredPlaylists.isEmpty()) {
+                    DropdownMenuItem(
+                        text = {
+                            Text("Aucun résultat")
+                        },
+                        enabled = false,
+                        onClick = {}
+                    )
+                } else {
+                    filteredPlaylists.forEach { name ->
+
+                        val checked =
+                            selectedPlaylists.contains(name)
+
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment =
+                                        Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = null
+                                    )
+
+                                    Spacer(Modifier.width(10.dp))
+
+                                    Text(
+                                        text = name,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            },
+                            onClick = {
+
+                                val newSelection = if (checked) {
+                                    selectedPlaylists - name
+                                } else {
+                                    (selectedPlaylists + name).distinct()
+                                }
+
+                                onSelectionChange(newSelection)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectedPlaylists.isNotEmpty()) {
+            Text(
+                text = selectedPlaylists.joinToString(" • "),
+                color = colors.primary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(
+                    start = 12.dp,
+                    top = 2.dp
+                )
+            )
         }
     }
 }
