@@ -31,11 +31,15 @@ import com.example.veyra.utils.rememberBulkDeleteHandler
 import com.example.veyra.utils.filterResults
 import com.example.veyra.utils.updateAlbumMap
 import com.example.veyra.utils.updateArtistMap
+import com.example.veyra.model.Music
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,15 +72,6 @@ fun MusicListScreen(
 
     var searchText by remember {
         mutableStateOf("")
-    }
-
-    var debouncedSearchText by remember {
-        mutableStateOf("")
-    }
-
-    LaunchedEffect(searchText) {
-        delay(500)
-        debouncedSearchText = searchText
     }
 
     // ==================================
@@ -153,14 +148,22 @@ fun MusicListScreen(
     // FILTRAGE
     // ==================================
 
-    val musicList = remember(
-        allMusic,
-        debouncedSearchText
+    val musicList by produceState<List<Music>>(
+        initialValue = allMusic,
+        key1 = allMusic,
+        key2 = searchText
     ) {
-        filterResults(
-            allMusic,
-            debouncedSearchText
-        )
+        val query = searchText.trim()
+
+        if (query.isBlank()) {
+            value = allMusic
+        } else {
+            delay(500L.milliseconds)
+
+            value = withContext(Dispatchers.Default) {
+                filterResults(allMusic, query)
+            }
+        }
     }
 
     LaunchedEffect(musicList) {
