@@ -3,7 +3,13 @@ package com.example.veyra.utils
 import com.example.veyra.model.Music
 import java.text.Normalizer
 
-fun filterResults(list: List<Music>, searchText: String): List<Music> {
+private val accentRegex = Regex("\\p{Mn}+")
+private val spaceRegex = Regex("\\s+")
+
+fun filterResults(
+    list: List<Music>,
+    searchText: String
+): List<Music> {
     val query = normalizeForSearch(searchText)
 
     if (query.isBlank()) return list
@@ -16,42 +22,52 @@ fun filterResults(list: List<Music>, searchText: String): List<Music> {
 }
 
 private fun normalizeForSearch(value: String): String {
-    return Normalizer.normalize(value, Normalizer.Form.NFD)
-        .replace("\\p{Mn}+".toRegex(), "") // Remove accents
+    return Normalizer.normalize(
+        value,
+        Normalizer.Form.NFD
+    )
+        .replace(accentRegex, "")
         .lowercase()
-        .replace("\\s+".toRegex(), "") // Remove spaces
+        .replace(spaceRegex, "")
         .trim()
 }
 
-private fun fuzzyContains(value: String?, query: String): Boolean {
+private fun fuzzyContains(
+    value: String?,
+    query: String
+): Boolean {
     if (value.isNullOrBlank()) return false
 
     val target = normalizeForSearch(value)
 
-    // Cas simples : pas d'accents, pas d'espaces
+    // Recherche exacte après normalisation.
     if (target.contains(query)) return true
 
-    // Évite les faux positifs sur les recherches trop courtes
-    if (query.length < 3) return false
+    // Évite les faux positifs pour les recherches courtes.
+    if (query.length < 4) return false
 
-    // Tolérance : oubli, ajout ou remplacement d'une lettre
     return containsWithOneError(target, query)
 }
 
-private fun containsWithOneError(target: String, query: String): Boolean {
-    val lengthsToTest = listOf(
-        query.length - 1,
-        query.length,
-        query.length + 1
-    ).filter { it > 0 }
+private fun containsWithOneError(
+    target: String,
+    query: String
+): Boolean {
+    val minLength = (query.length - 1).coerceAtLeast(1)
+    val maxLength = query.length + 1
 
-    for (length in lengthsToTest) {
+    for (length in minLength..maxLength) {
         if (length > target.length) continue
 
-        for (i in 0..target.length - length) {
-            val part = target.substring(i, i + length)
-
-            if (levenshteinDistance(part, query) <= 1) {
+        for (start in 0..(target.length - length)) {
+            if (
+                matchesWithAtMostOneError(
+                    target = target,
+                    start = start,
+                    length = length,
+                    query = query
+                )
+            ) {
                 return true
             }
         }
@@ -60,28 +76,63 @@ private fun containsWithOneError(target: String, query: String): Boolean {
     return false
 }
 
-private fun levenshteinDistance(a: String, b: String): Int {
-    val dp = Array(a.length + 1) { IntArray(b.length + 1) }
+/**
+ * Vérifie si une portion du texte correspond à la recherche
+ * avec au maximum une insertion, suppression ou substitution.
+ *
+ * Aucune création de sous-chaîne ou de matrice.
+ */
+private fun matchesWithAtMostOneError(
+    target: String,
+    start: Int,
+    length: Int,
+    query: String
+): Boolean {
+    var targetIndex = start
+    var queryIndex = 0
+    var errors = 0
 
-    for (i in 0..a.length) dp[i][0] = i
-    for (j in 0..b.length) dp[0][j] = j
+    val targetEnd = start + length
 
-    for (i in 1..a.length) {
-        for (j in 1..b.length) {
-            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+    while (
+        targetIndex < targetEnd &&
+        queryIndex < query.length
+    ) {
+        if (target[targetIndex] == query[queryIndex]) {
+            targetIndex++
+            queryIndex++
+            continue
+        }
 
-            dp[i][j] = minOf(
-                dp[i - 1][j] + 1,
-                dp[i][j - 1] + 1,
-                dp[i - 1][j - 1] + cost
-            )
+        errors++
+
+        if (errors > 1) return false
+
+        when {
+            length > query.length -> {
+                targetIndex++
+            }
+
+            length < query.length -> {
+                queryIndex++
+            }
+
+            else -> {
+                targetIndex++
+                queryIndex++
+            }
         }
     }
 
-    return dp[a.length][b.length]
+    errors += targetEnd - targetIndex
+    errors += query.length - queryIndex
+
+    return errors <= 1
 }
 
-fun updateArtistMap(list: List<Music>): Map<String, List<Music>> {
+fun updateArtistMap(
+    list: List<Music>
+): Map<String, List<Music>> {
     return list
         .filter { !it.artist.isNullOrBlank() }
         .flatMap { music ->
@@ -95,7 +146,9 @@ fun updateArtistMap(list: List<Music>): Map<String, List<Music>> {
         )
 }
 
-private fun extractArtists(artist: String): List<String> {
+private fun extractArtists(
+    artist: String
+): List<String> {
     val parts = artist.split(
         Regex("(?i)\\s+(ft\\.?|feat\\.?|featuring)\\s+")
     )
@@ -111,7 +164,9 @@ private fun extractArtists(artist: String): List<String> {
     return listOf(mainArtist) + feats
 }
 
-fun updateAlbumMap(list: List<Music>): Map<String, List<Music>> {
+fun updateAlbumMap(
+    list: List<Music>
+): Map<String, List<Music>> {
     return list
         .filter { !it.album.isNullOrBlank() }
         .groupBy { it.album!! }
