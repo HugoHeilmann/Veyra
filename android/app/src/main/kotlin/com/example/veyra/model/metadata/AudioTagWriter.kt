@@ -13,6 +13,7 @@ import androidx.core.net.toUri
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
 import org.jaudiotagger.tag.images.ArtworkFactory
+import org.jaudiotagger.tag.Tag
 import java.io.File
 import java.io.FileOutputStream
 
@@ -295,20 +296,60 @@ object AudioTagWriter {
         tag.setField(FieldKey.ARTIST, artist)
         tag.setField(FieldKey.ALBUM, album)
 
-        tag.deleteArtworkField()
-
-        if (!coverPath.isNullOrBlank()) {
-            val coverFile = File(coverPath)
-
-            if (coverFile.exists() && coverFile.length() > 0L) {
-                val artwork = ArtworkFactory.createArtworkFromFile(coverFile)
-                tag.setField(artwork)
-            } else {
-                Log.w(TAG, "Image introuvable ou vide : $coverPath")
-            }
-        }
+        replaceArtwork(tag, coverPath)
 
         audioFile.commit()
+    }
+
+    private fun replaceArtwork(
+        tag: Tag,
+        coverPath: String?
+    ) {
+        if (coverPath.isNullOrBlank()) {
+            tag.deleteArtworkField()
+            return
+        }
+
+        val coverFile = File(coverPath)
+
+        require(coverFile.isFile && coverFile.length() > 0L) {
+            "Image introuvable ou vide : $coverPath"
+        }
+
+        val artwork = ArtworkFactory.createArtworkFromFile(coverFile)
+
+        tag.deleteArtworkField()
+        tag.setField(artwork)
+    }
+
+    fun embedArtwork(
+        file: File,
+        coverPath: String
+    ) {
+        require(file.isFile) {
+            "Fichier audio introuvable : ${file.absolutePath}"
+        }
+
+        require(coverPath.isNotBlank()) {
+            "Chemin de pochette vide"
+        }
+
+        val audioFile = AudioFileIO.read(file)
+        val tag = audioFile.tagOrCreateAndSetDefault
+
+        replaceArtwork(tag, coverPath)
+
+        audioFile.commit()
+
+        // Vérification de l'écriture effective dans le MP3
+        val embeddedArtwork = AudioFileIO.read(file)
+            .tag?.firstArtwork?.binaryData
+
+        check(embeddedArtwork != null && embeddedArtwork.isNotEmpty()) {
+            "La pochette n'a pas été intégrée au fichier MP3"
+        }
+
+        Log.d(TAG, "Pochette intégrée : ${file.absolutePath}")
     }
 
     private fun renameLocalFileIfNeeded(
