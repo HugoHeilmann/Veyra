@@ -16,6 +16,7 @@ import com.example.veyra.model.data.MusicHolder
 import com.example.veyra.model.metadata.MetadataManager
 import com.example.veyra.model.metadata.MusicMetadata
 import com.example.veyra.model.metadata.PlaylistManager
+import com.example.veyra.model.metadata.AudioTagWriter
 import kotlinx.coroutines.*
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -30,7 +31,9 @@ import java.net.UnknownHostException
 class DownloadService : Service() {
 
     companion object {
-        const val ACTION_CANCEL = "com.example.veyra.service.action.CANCEL_DOWNLOAD"
+        const val ACTION_CANCEL =
+            "com.example.veyra.service.action.CANCEL_DOWNLOAD"
+
         private const val TAG = "DownloadService"
     }
 
@@ -41,7 +44,11 @@ class DownloadService : Service() {
     @Volatile
     private var currentCall: Call? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
         if (intent?.action == ACTION_CANCEL) {
             sendStatus("❌ Téléchargement annulé")
             currentCall?.cancel()
@@ -55,7 +62,8 @@ class DownloadService : Service() {
         val title = intent?.getStringExtra("title") ?: ""
         val artist = intent?.getStringExtra("artist") ?: ""
         val album = intent?.getStringExtra("album") ?: ""
-        val playlists = intent?.getStringArrayListExtra("playlists") ?: arrayListOf()
+        val playlists = intent?.getStringArrayListExtra("playlists")
+            ?: arrayListOf()
 
         if (url == null || !isUrlFormatted(url)) {
             sendStatus("❌ URL invalide")
@@ -65,7 +73,14 @@ class DownloadService : Service() {
 
         scope.launch {
             try {
-                downloadAndConvert(url, coverPath, title, artist, album, playlists)
+                downloadAndConvert(
+                    url,
+                    coverPath,
+                    title,
+                    artist,
+                    album,
+                    playlists
+                )
             } catch (ce: CancellationException) {
                 Log.i(TAG, "Cancelled", ce)
             } catch (e: Exception) {
@@ -123,24 +138,30 @@ class DownloadService : Service() {
         if (match != null) {
             val raw = match.groupValues[1].toInt().coerceIn(0, 100)
             val percent = 10 + (raw / 100f) * (90 - 10)
+
             DownloadHolder.progress.floatValue = percent / 100f
             DownloadHolder.state.intValue = 0
             DownloadHolder.isLoading.value = true
+
         } else if (message.startsWith("Extraction")) {
             DownloadHolder.progress.floatValue = 0.05f
             DownloadHolder.state.intValue = 0
             DownloadHolder.isLoading.value = true
+
         } else if (message.startsWith("Téléchargement")) {
             DownloadHolder.state.intValue = 0
             DownloadHolder.isLoading.value = true
+
         } else if (message.startsWith("Conversion")) {
             DownloadHolder.progress.floatValue = 0.95f
             DownloadHolder.state.intValue = 0
             DownloadHolder.isLoading.value = true
+
         } else if (message.startsWith("✅")) {
             DownloadHolder.progress.floatValue = 1f
             DownloadHolder.state.intValue = 1
             DownloadHolder.isLoading.value = false
+
         } else if (message.startsWith("❌")) {
             DownloadHolder.progress.floatValue = 0f
             DownloadHolder.state.intValue = -1
@@ -151,6 +172,7 @@ class DownloadService : Service() {
             putExtra(DownloadBroadcast.EXTRA_STATUS, message)
             setPackage(packageName)
         }
+
         sendBroadcast(intent)
     }
 
@@ -165,6 +187,7 @@ class DownloadService : Service() {
         sendStatus("Extraction...")
 
         val resolved = NewPipeResolver.resolve(url)
+
         if (resolved == null) {
             sendStatus("❌ Extraction impossible (NewPipe)")
             return
@@ -191,35 +214,134 @@ class DownloadService : Service() {
         val finalAlbum = album.ifBlank { null }
 
         val outputFile = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+            Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_MUSIC
+            ),
             "${safeFileName(finalTitle)}.mp3"
         )
 
-        val metaArgs = buildString {
-            append(" -metadata title=\"${esc(finalTitle)}\"")
-            if (finalArtist != null) append(" -metadata artist=\"${esc(finalArtist)}\"")
-            if (finalAlbum != null) append(" -metadata album=\"${esc(finalAlbum)}\"")
-            append(" -id3v2_version 3 -write_id3v1 1")
-        }
+        var convertedFile: File? = null
+        var taggedFile: File? = null
 
-        val cmd =
-            "-y -i \"${tempFile.absolutePath}\" -vn -ar 44100 -ac 2 -b:a 192k$metaArgs \"${outputFile.absolutePath}\""
-
-        val session = try {
-            withContext(Dispatchers.IO) {
-                FFmpegKit.execute(cmd)
+        try {
+            // Conversion dans le stockage privé de Veyra.
+            val localMp3 = File.createTempFile(
+                "veyra_converted_",
+                ".mp3",
+                cacheDir
+            ).also {
+                convertedFile = it
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "FFmpeg execute exception", e)
-            sendStatus("❌ Erreur conversion (exception)")
-            safeDelete(tempFile)
-            return
-        }
 
-        val rc = session.returnCode
-        val logs = session.allLogsAsString
+            val metaArgs = buildString {
+                append(" -metadata title=\"${esc(finalTitle)}\"")
 
-        if (rc != null && rc.isValueSuccess) {
+                if (finalArtist != null) {
+                    append(" -metadata artist=\"${esc(finalArtist)}\"")
+                }
+
+                if (finalAlbum != null) {
+                    append(" -metadata album=\"${esc(finalAlbum)}\"")
+                }
+
+                append(" -id3v2_version 3 -write_id3v1 1")
+            }
+
+            val cmd =
+                "-y -i \"${tempFile.absolutePath}\" " +
+                        "-vn -ar 44100 -ac 2 -b:a 192k" +
+                        "$metaArgs \"${localMp3.absolutePath}\""
+
+            val session = try {
+                withContext(Dispatchers.IO) {
+                    FFmpegKit.execute(cmd)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.e(TAG, "FFmpeg execute exception", e)
+                sendStatus("❌ Erreur conversion (exception)")
+                return
+            }
+
+            val rc = session.returnCode
+
+            if (rc == null || !rc.isValueSuccess) {
+                Log.e(
+                    TAG,
+                    "FFmpeg failed rc=$rc\n---logs---\n" +
+                            session.allLogsAsString.takeLast(4000)
+                )
+
+                sendStatus("❌ Erreur conversion (ffmpeg)")
+                return
+            }
+
+            var fileToPublish = localMp3
+
+            // Intégration de la pochette dans le stockage privé.
+            // Le MP3 original est conservé si l'opération échoue.
+            val savedCoverPath = if (!coverPath.isNullOrBlank()) {
+                try {
+                    val taggedMp3 = File.createTempFile(
+                        "veyra_tagged_",
+                        ".mp3",
+                        cacheDir
+                    ).also {
+                        taggedFile = it
+                    }
+
+                    localMp3.copyTo(
+                        target = taggedMp3,
+                        overwrite = true
+                    )
+
+                    AudioTagWriter.embedArtwork(
+                        file = taggedMp3,
+                        coverPath = coverPath
+                    )
+
+                    fileToPublish = taggedMp3
+
+                    coverPath
+
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.e(
+                        TAG,
+                        "Impossible d'intégrer la pochette au MP3",
+                        e
+                    )
+
+                    null
+                }
+            } else {
+                null
+            }
+
+            currentCoroutineContext().ensureActive()
+
+            // Publication dans Music après intégration de la pochette.
+            val outputAlreadyExisted = outputFile.exists()
+
+            try {
+                fileToPublish.inputStream().use { input ->
+                    outputFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            } catch (e: Exception) {
+                if (!outputAlreadyExisted) {
+                    safeDelete(outputFile)
+                }
+
+                Log.e(TAG, "Impossible d'enregistrer le MP3", e)
+                sendStatus("❌ Impossible d'enregistrer le MP3")
+                return
+            }
+
+            // Indexation du fichier définitif.
             MediaScannerConnection.scanFile(
                 this,
                 arrayOf(outputFile.absolutePath),
@@ -236,7 +358,7 @@ class DownloadService : Service() {
                         artist = finalArtist ?: "Unknown",
                         album = finalAlbum ?: "Unknown Album",
                         filePath = outputFile.absolutePath,
-                        coverPath = coverPath
+                        coverPath = savedCoverPath
                     )
                 )
 
@@ -247,8 +369,13 @@ class DownloadService : Service() {
                         outputFile.absolutePath
                     )
                 }
+
             } catch (e: Exception) {
-                Log.e(TAG, "Post-success metadata/playlist error", e)
+                Log.e(
+                    TAG,
+                    "Post-success metadata/playlist error",
+                    e
+                )
             }
 
             val newMusic = Music(
@@ -256,25 +383,42 @@ class DownloadService : Service() {
                 name = finalTitle,
                 artist = finalArtist,
                 album = finalAlbum,
-                image = if (coverPath == null) R.drawable.default_album_cover else 0,
-                coverPath = coverPath
+                image = if (savedCoverPath == null)
+                    R.drawable.default_album_cover else 0,
+                coverPath = savedCoverPath
             )
+
             MusicHolder.addMusic(newMusic)
             DownloadHolder.downloadedMusic.value = newMusic
 
-            sendStatus("✅ Fini : ${outputFile.absolutePath}")
-        } else {
-            Log.e(TAG, "FFmpeg failed rc=$rc\n---logs---\n${logs.takeLast(4000)}")
-            sendStatus("❌ Erreur conversion (ffmpeg)")
-        }
+            if (!coverPath.isNullOrBlank() && savedCoverPath == null) {
+                sendStatus("✅ Audio enregistré, mais pochette non intégrée")
+            } else {
+                sendStatus("✅ Fini : ${outputFile.absolutePath}")
+            }
 
-        safeDelete(tempFile)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.e(TAG, "Erreur de préparation du MP3", e)
+            sendStatus("❌ Impossible de préparer le MP3")
+        } finally {
+            // Nettoyage systématique des fichiers temporaires.
+            safeDelete(taggedFile)
+            safeDelete(convertedFile)
+            safeDelete(tempFile)
+        }
     }
 
-    private suspend fun downloadToTempFile(audioUrl: String): File? = withContext(Dispatchers.IO) {
+    private suspend fun downloadToTempFile(
+        audioUrl: String
+    ): File? = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(audioUrl)
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            )
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Referer", "https://www.youtube.com/")
@@ -290,6 +434,7 @@ class DownloadService : Service() {
                 sendStatus("❌ Téléchargement annulé")
                 return@withContext null
             }
+
             Log.e(TAG, "HTTP execute error", e)
             sendStatus("❌ Erreur réseau")
             return@withContext null
@@ -300,16 +445,40 @@ class DownloadService : Service() {
             val ctype = resp.header("Content-Type") ?: "?"
 
             if (!resp.isSuccessful) {
-                val peek = try { resp.peekBody(512).string() } catch (_: Exception) { "" }
+                val peek = try {
+                    resp.peekBody(512).string()
+                } catch (_: Exception) {
+                    ""
+                }
+
                 sendStatus("❌ Téléchargement HTTP $code")
-                Log.e(TAG, "HTTP $code Content-Type=$ctype peek=${peek.take(200)}")
+
+                Log.e(
+                    TAG,
+                    "HTTP $code Content-Type=$ctype peek=${peek.take(200)}"
+                )
+
                 return@withContext null
             }
 
-            if (!ctype.startsWith("audio/") && !ctype.startsWith("video/") && !ctype.contains("octet-stream")) {
-                val peek = try { resp.peekBody(512).string() } catch (_: Exception) { "" }
+            if (
+                !ctype.startsWith("audio/") &&
+                !ctype.startsWith("video/") &&
+                !ctype.contains("octet-stream")
+            ) {
+                val peek = try {
+                    resp.peekBody(512).string()
+                } catch (_: Exception) {
+                    ""
+                }
+
                 sendStatus("❌ Réponse non-audio ($ctype)")
-                Log.e(TAG, "Bad Content-Type=$ctype peek=${peek.take(200)}")
+
+                Log.e(
+                    TAG,
+                    "Bad Content-Type=$ctype peek=${peek.take(200)}"
+                )
+
                 return@withContext null
             }
 
@@ -325,17 +494,24 @@ class DownloadService : Service() {
 
             FileOutputStream(file).use { output ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+
                 var bytesCopied = 0L
                 var lastProgress = -1
 
                 while (true) {
                     val read = input.read(buffer)
+
                     if (read <= 0) break
+
                     output.write(buffer, 0, read)
                     bytesCopied += read
 
                     if (totalBytes > 0) {
-                        val progress = ((bytesCopied * 100) / totalBytes).toInt().coerceIn(0, 100)
+                        val progress =
+                            ((bytesCopied * 100) / totalBytes)
+                                .toInt()
+                                .coerceIn(0, 100)
+
                         if (progress != lastProgress) {
                             lastProgress = progress
                             sendStatus("Téléchargement... $progress%")
@@ -346,35 +522,54 @@ class DownloadService : Service() {
 
             if (file.length() < 32_000) {
                 val head = try {
-                    file.inputStream().buffered().readBytes().decodeToString()
-                } catch (_: Exception) { "" }
+                    file.inputStream()
+                        .buffered()
+                        .readBytes()
+                        .decodeToString()
+                } catch (_: Exception) {
+                    ""
+                }
 
-                Log.e(TAG, "Downloaded file suspiciously small (${file.length()} bytes). Head=${head.take(200)}")
-                sendStatus("❌ Flux invalide (trop petit) — YouTube a peut-être bloqué")
+                Log.e(
+                    TAG,
+                    "Downloaded file suspiciously small " +
+                            "(${file.length()} bytes). Head=${head.take(200)}"
+                )
+
+                sendStatus(
+                    "❌ Flux invalide (trop petit) — YouTube a peut-être bloqué"
+                )
+
                 safeDelete(file)
                 return@withContext null
             }
 
             file
+
         } finally {
             resp.close()
             currentCall = null
         }
     }
 
-    private fun esc(s: String) = s.replace("\"", "\\\"")
+    private fun esc(s: String) =
+        s.replace("\"", "\\\"")
 
     private fun safeFileName(s: String): String {
         val cleaned = s.trim()
             .replace(Regex("""[\\/:*?"<>|]"""), "_")
             .replace(Regex("""\s+"""), " ")
             .take(120)
+
         return if (cleaned.isBlank()) "audio" else cleaned
     }
 
     private fun safeDelete(f: File?) {
         try {
-            if (f != null && f.exists()) f.delete()
-        } catch (_: Exception) { }
+            if (f != null && f.exists()) {
+                f.delete()
+            }
+        } catch (_: Exception) {
+        }
     }
 }
