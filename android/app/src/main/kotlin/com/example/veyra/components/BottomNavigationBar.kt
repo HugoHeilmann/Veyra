@@ -1,189 +1,253 @@
 package com.example.veyra.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 
-@Composable
-fun BottomNavigationBar(navController: NavHostController, isEnabled: Boolean = true) {
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
+private data class BottomDestination(
+    val label: String,
+    val route: String,
+    val routePrefix: String,
+    val icon: ImageVector
+)
 
-    val itemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = MaterialTheme.colorScheme.primary,
-        selectedTextColor = MaterialTheme.colorScheme.primary,
-        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BottomNavigationBar(
+    navController: NavHostController,
+    isEnabled: Boolean = true
+) {
+    val colors = MaterialTheme.colorScheme
+
+    val navBackStackEntry by
+    navController.currentBackStackEntryAsState()
+
+    val currentRoute =
+        navBackStackEntry?.destination?.route
+
+    val destinations = listOf(
+        BottomDestination(
+            label = "Ma musique",
+            route = "music_list?selectedTab=Chansons",
+            routePrefix = "music_list",
+            icon = Icons.Filled.MusicNote
+        ),
+        BottomDestination(
+            label = "File",
+            route = "queue",
+            routePrefix = "queue",
+            icon = Icons.Filled.QueueMusic
+        ),
+        BottomDestination(
+            label = "Playlists",
+            route = "playlists",
+            routePrefix = "playlists",
+            icon = Icons.Filled.LibraryMusic
+        ),
+        BottomDestination(
+            label = "Télécharger",
+            route = "download",
+            routePrefix = "download",
+            icon = Icons.Filled.Download
+        )
     )
 
-    Column {
-        Spacer(modifier = Modifier.height(8.dp))
+    fun navigateBottom(route: String) {
+        navController.navigate(route) {
+            launchSingleTop = true
+            restoreState = true
 
-        NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-            tonalElevation = NavigationBarDefaults.Elevation,
-            modifier = Modifier
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .height(120.dp)
-                .clip(RoundedCornerShape(24.dp))
+            popUpTo(
+                navController.graph.findStartDestination().id
+            ) {
+                saveState = true
+            }
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = lerp(
+            colors.background,
+            colors.primary,
+            0.035f
+        ),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // --- Helper: bottom-nav navigation that preserves state ---
-            fun navigateBottom(route: String) {
-                navController.navigate(route) {
-                    launchSingleTop = true
-                    restoreState = true
-                    popUpTo(navController.graph.findStartDestination().id) {
-                        saveState = true
-                    }
+            // Séparateur supérieur discret.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        colors.onSurface.copy(alpha = 0.08f)
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(
+                        NavigationBarDefaults.windowInsets
+                    )
+                    .selectableGroup()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                destinations.forEach { destination ->
+
+                    val selected =
+                        currentRoute?.startsWith(
+                            destination.routePrefix
+                        ) == true
+
+                    BottomNavigationItem(
+                        destination = destination,
+                        selected = selected,
+                        enabled = isEnabled,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (!selected && isEnabled) {
+                                navigateBottom(
+                                    destination.route
+                                )
+                            }
+                        }
+                    )
                 }
             }
-
-            // Ma musique
-            val isMusicSelected = currentRoute?.startsWith("music_list") ?: false
-            val musicScale by animateFloatAsState(
-                targetValue = if (isMusicSelected) 1.15f else 1f,
-                animationSpec = tween(durationMillis = 200),
-                label = "musicScale"
-            )
-
-            NavigationBarItem(
-                icon = {
-                    Icon(
-                        Icons.Filled.MusicNote,
-                        contentDescription = "Ma musique",
-                        modifier = Modifier.graphicsLayer(
-                            scaleX = musicScale,
-                            scaleY = musicScale
-                        )
-                    )
-                },
-                label = { Text("Ma musique", style = MaterialTheme.typography.labelSmall) },
-                selected = isMusicSelected,
-                enabled = isEnabled,
-                colors = itemColors,
-                onClick = {
-                    if (!isMusicSelected && isEnabled) {
-                        // Use the same route format as your NavHost definition
-                        navigateBottom("music_list?selectedTab=Chansons")
-                    }
-                }
-            )
-
-            // Queue
-            val isQueueSelected = currentRoute?.startsWith("queue") ?: false
-            val queueScale by animateFloatAsState(
-                targetValue = if (isQueueSelected) 1.15f else 1f,
-                animationSpec = tween(durationMillis = 200),
-                label = "queueScale"
-            )
-
-            NavigationBarItem(
-                icon = {
-                    Icon(
-                        Icons.Filled.QueueMusic,
-                        contentDescription = "Queue",
-                        modifier = Modifier.graphicsLayer(
-                            scaleX = queueScale,
-                            scaleY = queueScale
-                        )
-                    )
-                },
-                label = { Text("File", style = MaterialTheme.typography.labelSmall) },
-                selected = isQueueSelected,
-                enabled = isEnabled,
-                colors = itemColors,
-                onClick = {
-                    if (!isQueueSelected && isEnabled) {
-                        navigateBottom("queue")
-                    }
-                }
-            )
-
-            // Playlists
-            val isPlaylistsSelected = currentRoute?.startsWith("playlists") ?: false
-            val playlistsScale by animateFloatAsState(
-                targetValue = if (isPlaylistsSelected) 1.15f else 1f,
-                animationSpec = tween(durationMillis = 200),
-                label = "playlistsScale"
-            )
-
-            NavigationBarItem(
-                icon = {
-                    Icon(
-                        Icons.Filled.LibraryMusic,
-                        contentDescription = "Playlists",
-                        modifier = Modifier.graphicsLayer(
-                            scaleX = playlistsScale,
-                            scaleY = playlistsScale
-                        )
-                    )
-                },
-                label = { Text("Playlists", style = MaterialTheme.typography.labelSmall) },
-                selected = isPlaylistsSelected,
-                enabled = isEnabled,
-                colors = itemColors,
-                onClick = {
-                    if (!isPlaylistsSelected && isEnabled) {
-                        navigateBottom("playlists")
-                    }
-                }
-            )
-
-            // Télécharger
-            val isDownloadSelected = currentRoute?.startsWith("download") ?: false
-            val downloadScale by animateFloatAsState(
-                targetValue = if (isDownloadSelected) 1.15f else 1f,
-                animationSpec = tween(durationMillis = 200),
-                label = "downloadScale"
-            )
-
-            NavigationBarItem(
-                icon = {
-                    Icon(
-                        Icons.Filled.Download,
-                        contentDescription = "Télécharger",
-                        modifier = Modifier.graphicsLayer(
-                            scaleX = downloadScale,
-                            scaleY = downloadScale
-                        )
-                    )
-                },
-                label = { Text("Télécharger", style = MaterialTheme.typography.labelSmall) },
-                selected = isDownloadSelected,
-                enabled = isEnabled,
-                colors = itemColors,
-                onClick = {
-                    if (!isDownloadSelected && isEnabled) {
-                        navigateBottom("download")
-                    }
-                }
-            )
         }
+    }
+}
+
+@Composable
+private fun BottomNavigationItem(
+    destination: BottomDestination,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> {
+                colors.onSurface.copy(alpha = 0.30f)
+            }
+            selected -> {
+                colors.primary
+            }
+            else -> {
+                colors.onSurface.copy(alpha = 0.60f)
+            }
+        },
+        animationSpec = tween(200),
+        label = "navigationColor"
+    )
+
+    val indicatorColor by animateColorAsState(
+        targetValue = if (selected && enabled) {
+            colors.primary
+        } else {
+            Color.Transparent
+        },
+        label = "navigationIndicatorColor"
+    )
+
+    val indicatorWidth by animateDpAsState(
+        targetValue = if (selected) 24.dp else 0.dp,
+        animationSpec = tween(220),
+        label = "navigationIndicatorWidth"
+    )
+
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.10f else 1f,
+        animationSpec = tween(200),
+        label = "navigationIconScale"
+    )
+
+    Column(
+        modifier = modifier
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(indicatorWidth)
+                .height(3.dp)
+                .clip(RoundedCornerShape(50))
+                .background(indicatorColor)
+        )
+
+        Spacer(Modifier.height(6.dp))
+
+        Icon(
+            imageVector = destination.icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier
+                .size(24.dp)
+                .graphicsLayer(
+                    scaleX = iconScale,
+                    scaleY = iconScale
+                )
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        Text(
+            text = destination.label,
+            color = contentColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) {
+                FontWeight.SemiBold
+            } else {
+                FontWeight.Normal
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
